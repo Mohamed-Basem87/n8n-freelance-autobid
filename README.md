@@ -505,7 +505,12 @@ Both retries are safe: a success removes the form, so they cannot create a dupli
 
 **Kafiil specifics.** The bid form is `form[action*="projectBid"]` with `select[name="duration"]`, `input[name="price"]`, and `textarea[name="description"]` — no file input. The service skips attachments and reports `"attachments": {"supported": false}`. The real minimum price is read from the live `min` attribute on the price input; a lower requested price is raised to it and flagged with `floor_adjusted: true`. Success is confirmed by `تم إنشاء العرض` / `تم تعديل العرض`, and a missing form with `عدد العروض` or `يمكنك التعديل على عرض المشروع` returns `already_bid`.
 
-**Account caps.** Nafezly hides the offer form once the account holds more than ten open offers in fourteen days and shows `أكثر من 10 عروض على مشاريع مفتوحة آخر 14 يوم`. The service recognises that notice and returns `review_required` with `platform_limit_reached: true` and a reason naming the cap, instead of blaming a closed project. No code change can bypass it; bidding resumes when one of those offers is awarded, rejected, or its project closes.
+**Account caps.** Both platforms cap at the account level, for different reasons:
+
+- **Nafezly** hides the offer form once the account holds more than ten open offers in fourteen days and shows `أكثر من 10 عروض على مشاريع مفتوحة آخر 14 يوم`. Bidding resumes when one of those offers is awarded, rejected, or its project closes.
+- **Mostaql's basic plan** allows **one new offer per day** and ten per month. Once the day's offer is used, every project shows `لا يمكنك تقديم المزيد من العروض الآن` / `وصلت للحد الأقصى من عدد العروض التي يمكنك إضافتها خلال آخر يوم` in place of the form. It reopens after a day, or immediately after upgrading the plan or buying extra offers.
+
+The service recognises both notices and returns `review_required` with `platform_limit_reached: true` and a reason that names the actual rule, instead of blaming a closed project. No code change can bypass either cap; only the platform state can change.
 
 `/notify-screenshot` accepts `screenshot`, `caption`, `cleanup` (comma-separated extra paths), and `send` (default `true`). It confines every path to the screenshots directory, uploads the photo with the Telegram Bot API, and deletes all listed files in a `finally` block. `send: false` performs cleanup only.
 

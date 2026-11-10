@@ -714,30 +714,51 @@ def _mostaql_min_cost(driver, form):
     return max(candidates) if candidates else None
 
 
-PLATFORM_LIMIT_MARKERS = (
+NAFEZLY_LIMIT_MARKERS = (
     "أكثر من 10 عروض",
     "عروض على مشاريع مفتوحة",
     "نرجو منك الانتظار لحين اختيارك",
-    "لا يمكنك تقديم المزيد من العروض",
-    "تقديم المزيد من العروض",
 )
+
+# Basic Mostaql plans allow one new offer per day (and ten per month). The
+# notice appears on every project once the day's offer is used.
+MOSTAQL_LIMIT_MARKERS = (
+    "لا يمكنك تقديم المزيد من العروض",
+    "وصلت للحد الأقصى من عدد العروض",
+)
+
+PLATFORM_LIMIT_MARKERS = NAFEZLY_LIMIT_MARKERS + MOSTAQL_LIMIT_MARKERS
 
 
 def _platform_limit_reason(text):
     """Explain an account-level bid cap that hides the offer form.
 
-    Nafezly removes the form entirely once the account holds more than ten
-    open offers in fourteen days and shows a notice instead. Mostaql hides it
-    with "لا يمكنك تقديم المزيد من العروض" when its bid quota is exhausted.
+    The two platforms cap differently, and the difference matters to the
+    operator:
+
+    * Nafezly removes the form once the account holds more than ten open
+      offers in fourteen days. It reopens only when one of those offers is
+      awarded, rejected, or its project closes.
+    * Mostaql's basic plan allows one new offer per day (ten per month).
+      It reopens after a day, or immediately after an upgrade or buying
+      extra offers.
+
     Without this check the failure looks like a closed project, which sends
     the operator looking for the wrong problem.
     """
-    if any(marker in (text or "") for marker in PLATFORM_LIMIT_MARKERS):
+    text = text or ""
+    if any(marker in text for marker in MOSTAQL_LIMIT_MARKERS):
         return (
-            "The platform is blocking new offers: this account already holds "
-            "too many open offers (the cap is 10 on Nafezly over 14 days, and "
-            "Mostaql has its own bid quota). The form returns once one of them "
-            "is awarded, rejected, or its project closes."
+            "Mostaql is blocking new offers: the current plan allows one new "
+            "offer per day (ten per month on the basic plan), and today's "
+            "offer is already used. The form returns after a day, or "
+            "immediately after upgrading the plan or buying extra offers."
+        )
+    if any(marker in text for marker in NAFEZLY_LIMIT_MARKERS):
+        return (
+            "Nafezly is blocking new offers: this account already holds more "
+            "than 10 open offers from the last 14 days. The form returns once "
+            "one of them is awarded, rejected, or its project closes."
         )
     return None
 
@@ -1558,6 +1579,33 @@ def prepare_mostaql_offer(url, period, cost, proposal, submit=False, attachments
                 status_code=400,
                 detail="Unexpected final project host",
             )
+
+        # The daily/monthly bid cap replaces the form with a notice, but on
+        # some layouts the page shell still renders. Check before waiting for
+        # a form that will never work, so the alert names the cap instead of
+        # a generic timeout.
+        try:
+            page_text = driver.find_element("tag name", "body").text[:5000]
+        except Exception:
+            page_text = ""
+        limit_reason = _platform_limit_reason(page_text)
+        if limit_reason:
+            screenshot = SCREENSHOTS / "mostaql-bid-limit.png"
+            try:
+                driver.save_screenshot(str(screenshot))
+            except Exception:
+                pass
+            return {
+                "status": "review_required",
+                "submitted": False,
+                "platform": "mostaql",
+                "reason": limit_reason,
+                "platform_limit_reached": True,
+                "page_title": driver.title,
+                "final_url": driver.current_url,
+                "page_text": page_text,
+                "screenshot": str(screenshot),
+            }
 
         try:
             form = WebDriverWait(driver, 12).until(
