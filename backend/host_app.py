@@ -718,6 +718,8 @@ PLATFORM_LIMIT_MARKERS = (
     "أكثر من 10 عروض",
     "عروض على مشاريع مفتوحة",
     "نرجو منك الانتظار لحين اختيارك",
+    "لا يمكنك تقديم المزيد من العروض",
+    "تقديم المزيد من العروض",
 )
 
 
@@ -725,17 +727,71 @@ def _platform_limit_reason(text):
     """Explain an account-level bid cap that hides the offer form.
 
     Nafezly removes the form entirely once the account holds more than ten
-    open offers in fourteen days and shows a notice instead. Without this
-    check the failure looks like a closed project, which sends the operator
-    looking for the wrong problem.
+    open offers in fourteen days and shows a notice instead. Mostaql hides it
+    with "لا يمكنك تقديم المزيد من العروض" when its bid quota is exhausted.
+    Without this check the failure looks like a closed project, which sends
+    the operator looking for the wrong problem.
     """
     if any(marker in (text or "") for marker in PLATFORM_LIMIT_MARKERS):
         return (
             "The platform is blocking new offers: this account already holds "
-            "more than 10 open offers from the last 14 days. The form returns "
-            "once one of them is awarded, rejected, or closed."
+            "too many open offers (the cap is 10 on Nafezly over 14 days, and "
+            "Mostaql has its own bid quota). The form returns once one of them "
+            "is awarded, rejected, or its project closes."
         )
     return None
+
+
+MOSTAQL_MISSING_FIELD_MARKERS = (
+    "الحقل مطلوب",
+    "هذا الحقل مطلوب",
+)
+
+
+def _mostaql_missing_fields(text):
+    """True when Mostaql re-rendered the form complaining about a field.
+
+    The server uses this generic message for its screening questions, which
+    the browser does not treat as required, so the only way to notice is the
+    text after the post.
+    """
+    return any(marker in (text or "") for marker in MOSTAQL_MISSING_FIELD_MARKERS)
+
+
+def _mostaql_answer_questions(driver, form, proposal):
+    """Fill Mostaql's project-specific screening questions.
+
+    Some projects add ``answers[<question_id>]`` textareas, usually asking for
+    the scope behind the price. The label is marked with ``*`` but the element
+    carries no HTML ``required`` attribute, so ``form.checkValidity()`` is true
+    and the server rejects the post with "الحقل مطلوب" instead. Answer them
+    with the proposal before clicking, and again on a retry.
+    """
+    filled = 0
+    try:
+        fields = form.find_elements("css selector", 'textarea[name^="answers["]')
+    except Exception:
+        return 0
+
+    for field in fields:
+        try:
+            current = (field.get_attribute("value") or field.text or "").strip()
+        except Exception:
+            current = ""
+        if current:
+            continue
+        try:
+            field.clear()
+            field.send_keys(proposal)
+            driver.execute_script(
+                "arguments[0].dispatchEvent(new Event('input', {bubbles: true}));"
+                "arguments[0].dispatchEvent(new Event('change', {bubbles: true}));",
+                field,
+            )
+            filled += 1
+        except Exception:
+            continue
+    return filled
 
 
 def _uploaded_file_count(driver, form):
@@ -1510,60 +1566,68 @@ def prepare_mostaql_offer(url, period, cost, proposal, submit=False, attachments
                 )
             )
         except Exception:
-            # The bid form disappears once you have already bid on a project.
-            bid_count = 0
+            # A missing form has three very different causes; check them in
+            # order of how much they cost the operator to diagnose. `.bid`
+            # elements are other freelancers' offers, not evidence of ours.
             try:
-                bid_count = int(
+                page_text = driver.find_element("tag name", "body").text[:5000]
+            except Exception:
+                page_text = ""
+
+            try:
+                has_edit_form = bool(
                     driver.execute_script(
-                        "return document.querySelectorAll('.bid').length;"
-                    ) or 0
+                        "return !!document.querySelector('#edit_bid__form');"
+                    )
                 )
             except Exception:
-                pass
+                has_edit_form = False
 
             screenshot = SCREENSHOTS / (
-                "mostaql-already-bid.png" if bid_count else "mostaql-form-missing.png"
+                "mostaql-already-bid.png" if has_edit_form else "mostaql-form-missing.png"
             )
             try:
                 driver.save_screenshot(str(screenshot))
             except Exception:
                 pass
 
-            if bid_count:
-                reason = (
-                    "The bid form is absent and the page already lists bids, "
-                    "so an offer has most likely been submitted already."
-                )
-                try:
-                    snippet = driver.find_element("tag name", "body").text[:4000]
-                except Exception:
-                    snippet = ""
-                if "لا يمكنك تقديم المزيد من العروض" in snippet:
-                    reason = (
-                        "The bid form is absent and the page says no more bids "
-                        "can be submitted right now (platform bid limit), so "
-                        "either an offer already exists on this project or the "
-                        "account must buy extra bids."
-                    )
+            # 1) Account-level bid quota exhausted. This hides the form on
+            #    every project, so it must be reported before "already bid".
+            limit_reason = _platform_limit_reason(page_text)
+            if limit_reason:
+                return {
+                    "status": "review_required",
+                    "submitted": False,
+                    "platform": "mostaql",
+                    "reason": limit_reason,
+                    "platform_limit_reached": True,
+                    "page_title": driver.title,
+                    "final_url": driver.current_url,
+                    "page_text": page_text,
+                    "screenshot": str(screenshot),
+                }
+
+            # 2) This account already has a bid: Mostaql exposes the edit form.
+            if has_edit_form:
                 return {
                     "status": "already_bid",
                     "submitted": False,
                     "platform": "mostaql",
-                    "reason": reason,
-                    "bid_count": bid_count,
+                    "reason": (
+                        "This account already has a bid on the project "
+                        "(the edit form '#edit_bid__form' is present)."
+                    ),
                     "page_title": driver.title,
                     "final_url": driver.current_url,
                     "screenshot": str(screenshot),
                 }
 
-            page_text = driver.find_element("tag name", "body").text[:5000]
-            limit_reason = _platform_limit_reason(page_text)
+            # 3) Closed project or something unexpected.
             return {
                 "status": "review_required",
                 "submitted": False,
                 "platform": "mostaql",
-                "reason": limit_reason or "Mostaql bid form was not found on the project page.",
-                **({"platform_limit_reached": True} if limit_reason else {}),
+                "reason": "Mostaql bid form was not found on the project page.",
                 "page_title": driver.title,
                 "final_url": driver.current_url,
                 "page_text": page_text,
@@ -1611,6 +1675,12 @@ def prepare_mostaql_offer(url, period, cost, proposal, submit=False, attachments
 
         details_el.clear()
         details_el.send_keys(proposal)
+
+        # Projects can add a screening question (``answers[<id>]``). It is
+        # required on the server but carries no HTML ``required`` attribute, so
+        # it must be answered before the click or Mostaql re-renders the form
+        # with "الحقل مطلوب" and nothing is submitted.
+        answered_questions = _mostaql_answer_questions(driver, form, proposal)
 
         # Allow the site's own JavaScript to calculate the net amount.
         driver.execute_script("""
@@ -1677,6 +1747,9 @@ def prepare_mostaql_offer(url, period, cost, proposal, submit=False, attachments
             return driver.execute_script("""
                 const form = document.querySelector('form#project__bid');
                 const ids = ['bid__period', 'bid__cost', 'bid__details'];
+                const answers = Array.from(
+                    document.querySelectorAll('textarea[name^="answers["]')
+                );
 
                 return {
                     browserValid: form ? form.checkValidity() : false,
@@ -1689,6 +1762,10 @@ def prepare_mostaql_offer(url, period, cost, proposal, submit=False, attachments
                             message: el ? el.validationMessage : 'missing field'
                         };
                     }),
+                    questions: {
+                        count: answers.length,
+                        answered: answers.filter(a => a.value.trim()).length
+                    },
                     calculatedNetAmount:
                         document.querySelector('#bid__realCost')?.value || null,
                     submitButtonClicked: false
@@ -1713,6 +1790,7 @@ def prepare_mostaql_offer(url, period, cost, proposal, submit=False, attachments
                 "cost_usd": effective_cost,
                 "minimum_cost": minimum_cost,
                 "floor_adjusted": floor_adjusted,
+                "answered_questions": answered_questions,
                 "validation": validation,
                 "proposal_screenshot": proposal_screenshot,
                 "screenshot": str(screenshot),
@@ -1768,25 +1846,35 @@ def prepare_mostaql_offer(url, period, cost, proposal, submit=False, attachments
         )
         validation["submitButtonClicked"] = True
 
-        # Mostaql recalculates the minimum offer from the live bids, so a price
-        # that was valid when the page loaded can be rejected seconds later.
-        # The rejection re-renders the form and states the new minimum, which
-        # means nothing was submitted. Retry at that exact price (at most
-        # twice). A successful submit removes the form, so this cannot create
-        # a duplicate bid.
+        # Mostaql can reject a submit in two ways while leaving the form on
+        # screen, which means nothing was placed:
+        #
+        #   * the minimum offer was recalculated from the live bids and the
+        #     server states the new floor ("يجب أن لا تقل ... عن N");
+        #   * a project screening question was left unanswered
+        #     ("الحقل مطلوب").
+        #
+        # Both are safe to retry because a success removes the form, so this
+        # cannot create a duplicate bid. Two attempts at most.
         retry_count = 0
         retry_error = ""
-        server_required_min = _mostaql_required_min((state or {}).get("text") or "")
+        state_text = (state or {}).get("text") or ""
+        server_required_min = _mostaql_required_min(state_text)
+        missing_fields = _mostaql_missing_fields(state_text)
+
         while (
             not submitted
-            and server_required_min is not None
             and (state or {}).get("formVisible")
             and retry_count < 2
-            and server_required_min > effective_cost
+            and (
+                (server_required_min is not None and server_required_min > effective_cost)
+                or missing_fields
+            )
         ):
             retry_count += 1
-            effective_cost = server_required_min
-            floor_adjusted = True
+            if server_required_min is not None and server_required_min > effective_cost:
+                effective_cost = server_required_min
+                floor_adjusted = True
             try:
                 form = WebDriverWait(driver, 12).until(
                     lambda d: d.find_element("css selector", "form#project__bid")
@@ -1801,6 +1889,9 @@ def prepare_mostaql_offer(url, period, cost, proposal, submit=False, attachments
                 cost_el.send_keys(str(effective_cost))
                 details_el.clear()
                 details_el.send_keys(proposal)
+                answered_questions += _mostaql_answer_questions(
+                    driver, form, proposal
+                )
                 driver.execute_script("""
                     for (const id of ['bid__period', 'bid__cost', 'bid__details']) {
                         const el = document.getElementById(id);
@@ -1839,9 +1930,9 @@ def prepare_mostaql_offer(url, period, cost, proposal, submit=False, attachments
                     driver, "#bid__submit"
                 )
                 validation["submitButtonClicked"] = True
-                server_required_min = _mostaql_required_min(
-                    (state or {}).get("text") or ""
-                )
+                state_text = (state or {}).get("text") or ""
+                server_required_min = _mostaql_required_min(state_text)
+                missing_fields = _mostaql_missing_fields(state_text)
             except Exception as exc:
                 retry_error = str(exc)
                 break
@@ -1871,6 +1962,7 @@ def prepare_mostaql_offer(url, period, cost, proposal, submit=False, attachments
             "server_required_minimum": server_required_min,
             "retry_count": retry_count,
             "floor_adjusted": floor_adjusted,
+            "answered_questions": answered_questions,
             "validation": validation,
             "proposal_screenshot": proposal_screenshot,
             "screenshot": str(screenshot),
@@ -1880,6 +1972,19 @@ def prepare_mostaql_offer(url, period, cost, proposal, submit=False, attachments
                 else "The bid was not confirmed; review the evidence before retrying."
             ),
         }
+        if not submitted and missing_fields:
+            # The form came back with "الحقل مطلوب": a required field the
+            # browser does not enforce stayed empty, so nothing was placed.
+            result["missing_fields"] = True
+            result["message"] = (
+                "Mostaql re-rendered the form with 'الحقل مطلوب' — a required "
+                "screening field was still empty, so the bid was not placed."
+            )
+            result["reason"] = (
+                "The server rejected the submit because a project screening "
+                "question was empty. This is usually a field type the form "
+                "filler does not know; open the project and answer it by hand."
+            )
         if retry_error:
             result["retry_error"] = retry_error
         if not submitted:
