@@ -602,6 +602,6 @@ The software is provided as-is, with no warranty, and site changes will break it
 
 ## Credits
 
-Built by **Mohamed Basem** — data analyst, Excel/Power Query/Power BI/Python/SQL.
+Built by **Mohamed Basem** - data analyst, Excel/Power Query/Power BI/Tableau/Python/SQL.
 
 MIT licensed, see [LICENSE](LICENSE).
