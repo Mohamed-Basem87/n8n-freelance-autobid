@@ -25,7 +25,7 @@ It is the whole pipeline, not a template shell: the workflow, the browser backen
 1. **Receives a job** over a webhook. Anything that can POST JSON can drive it.
 2. **Inspects the live page** in the browser and hands the text to an LLM.
 3. **Writes the proposal** in the project's language, with the client's name when it is visible, and no pricing inside the text.
-4. **Chooses cost and duration** from the project's own budget: the lowest figure inside the advertised range, raised only to the platform's real minimum.
+4. **Chooses cost and duration** from the project's own budget: the lowest figure inside the advertised range, raised only to the platform's real minimum. Duration defaults to **1 day**; for a genuinely large project it uses the shortest realistic number, always **strictly below** the client's stated duration (a 1-day request stays at 1 day because no shorter positive value exists).
 5. **Fills the real form** — cost, period, proposal — and uploads exactly **four** portfolio images through the site's own upload widget (Dropzone on Mostaql, FileUploader on Nafezly). Kafiil skips uploads because its form has none.
 6. **Captures the filled proposal**, then submits and verifies: the form disappearing or an explicit success message is a success, a visible validation alert is a failure, an unreadable outcome is reported as a failure rather than a guess.
 7. **Alerts you** with job title, URL, platform, price, period, proposal, and the filled-proposal screenshot as a Telegram photo. The host deletes the screenshot files after sending, even if Telegram fails. If a node itself fails before an alert can be sent, a separate error workflow reports the failed node and links the execution.
