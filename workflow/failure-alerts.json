@@ -45,6 +45,44 @@
           "parse_mode": "HTML"
         }
       }
+    },
+    {
+      "id": "c0e10000-0000-4000-8000-000000000004",
+      "name": "Cleanup Stale Screenshots",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        540,
+        220
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.LOKI_BACKEND_URL || 'http://host.docker.internal:8000' }}/cleanup-screenshots",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.LOKI_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "older_than_minutes",
+              "value": "15"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
     }
   ],
   "connections": {
@@ -53,6 +91,11 @@
         [
           {
             "node": "Format Failure Alert",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Cleanup Stale Screenshots",
             "type": "main",
             "index": 0
           }

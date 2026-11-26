@@ -185,9 +185,22 @@ df -h /dev/shm
 
 ## Disk fills up
 
-`data/test-profile` is ~340 MB and grows slowly. Screenshots are normally deleted after each notification; leftovers appear only when a run dies before its cleanup node. Prune those, keep the profile:
+`data/test-profile` is ~340 MB and grows slowly. Screenshots are normally deleted after each notification. If a browser request is aborted or times out, the backend now sweeps stale files on the next request and deletes screenshots created by a failed request; the failure-alerts workflow also calls `/cleanup-screenshots`, so leftovers should be rare.
+
+To clear any older files manually (keep the profile):
 
 ```bash
 find /opt/freelance-autobid/data/screenshots -type f -mtime +30 -delete
 ```
+
+Or use the authenticated endpoint, which refuses to touch files newer than the requested age:
+
+```bash
+curl -s -X POST --header="Authorization: Bearer $LOKI_API_KEY" \
+  --header='Content-Type: application/json' \
+  -d '{"older_than_minutes": 15}' \
+  "$LOKI_BACKEND_URL/cleanup-screenshots"
+```
+
+**Inspect fails with "The connection was aborted"** — usually a transient Selenium navigation timeout, not a dead service. Both **Inspect Job Page** and **AI Agent** now retry three times with a 10-second gap, and the inspect HTTP timeout is 180 seconds. A real failure still fires the error workflow and its screenshot cleanup.
 

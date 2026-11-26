@@ -482,6 +482,7 @@ All endpoints except `/health` need `Authorization: Bearer <API_KEY>`.
 | `POST /inspect` | open a platform URL, return title, text, screenshot |
 | `POST /prepare-offer` | fill the form, upload images where supported, optionally submit |
 | `POST /notify-screenshot` | send one screenshot to Telegram, then delete every listed file |
+| `POST /cleanup-screenshots` | delete screenshots abandoned by timed-out or aborted requests (default older than 15 minutes) |
 | `POST /open-login` | load a platform home page in the bot profile (a session check, not an interactive login) |
 | `POST /resolve-tracking` | follow a shortener to the real platform URL |
 
@@ -514,7 +515,9 @@ The service recognises both notices and returns `review_required` with `platform
 
 `/notify-screenshot` accepts `screenshot`, `caption`, `cleanup` (comma-separated extra paths), and `send` (default `true`). It confines every path to the screenshots directory, uploads the photo with the Telegram Bot API, and deletes all listed files in a `finally` block. `send: false` performs cleanup only.
 
-Transient failures are retried where a retry is safe. `/resolve-tracking` tries three times (2 s, then 4 s backoff) before returning `502`. `/inspect` retries one navigation timeout, stops the load, and reads the DOM that arrived; it returns `502` only if the page is completely empty. **Ambiguous submits are never retried** — they are reported as `submit_failed` / `submit_unknown`. The one exception is a Mostaql price rejection that explicitly states the new minimum: the form is still on screen, so the service retries at that price (see above).
+`/cleanup-screenshots` accepts `older_than_minutes` (1–1440, default 15). It deletes only files older than that age, so an in-flight bid's screenshot is never touched. The backend also sweeps stale files at request start and removes screenshots created by a request that ends in a 5xx or raises. The included failure-alerts workflow calls this endpoint in parallel with the Telegram alert, so an aborted browser run still cleans up even when n8n never received a screenshot path.
+
+Transient failures are retried where a retry is safe. In n8n, **Inspect Job Page** and **AI Agent** each retry up to three times with a 10-second gap; the inspect call uses a 180-second HTTP timeout to stay aligned with the backend browser work. `/resolve-tracking` tries three times (2 s, then 4 s backoff) before returning `502`. `/inspect` retries one navigation timeout, stops the load, and reads the DOM that arrived; it returns `502` only if the page is completely empty. **Ambiguous submits are never retried** — they are reported as `submit_failed` / `submit_unknown`. The one exception is a Mostaql price rejection that explicitly states the new minimum: the form is still on screen, so the service retries at that price (see above).
 
 ### Webhook contract
 

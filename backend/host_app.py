@@ -2429,6 +2429,46 @@ def _remove_screenshot(path):
         return False
 
 
+# A request can be aborted by the caller while the browser is still running.
+# The browser then saves screenshots nobody will ever receive a path for, so
+# they stay in the directory forever. These helpers provide a safety net for
+# exactly that case, and for requests that end in a server error.
+SCREENSHOT_STALE_SECONDS = 15 * 60
+
+
+def _screenshot_names():
+    try:
+        return {p.name for p in SCREENSHOTS.glob("*") if p.is_file()}
+    except OSError:
+        return set()
+
+
+def _delete_stale_screenshots(max_age_seconds=SCREENSHOT_STALE_SECONDS):
+    cutoff = time.time() - max_age_seconds
+    deleted = []
+    for name in _screenshot_names():
+        path = SCREENSHOTS / name
+        if path.suffix.lower() not in ALLOWED_IMAGE_SUFFIXES:
+            continue
+        try:
+            if path.stat().st_mtime <= cutoff and _remove_screenshot(path):
+                deleted.append(str(path))
+        except OSError:
+            continue
+    return deleted
+
+
+def _delete_new_screenshots(before):
+    deleted = []
+    for name in _screenshot_names() - before:
+        path = SCREENSHOTS / name
+        if path.suffix.lower() not in ALLOWED_IMAGE_SUFFIXES:
+            continue
+        if _remove_screenshot(path):
+            deleted.append(str(path))
+    return deleted
+
+
 def _telegram_send_photo(path, caption):
     """Upload one screenshot with stdlib multipart, no third-party client."""
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
@@ -2562,6 +2602,27 @@ async def notify_screenshot(
     }
 
 
+class CleanupScreenshotsRequest(BaseModel):
+    older_than_minutes: int = 15
+
+
+@app.post("/cleanup-screenshots")
+async def cleanup_screenshots(
+    request: CleanupScreenshotsRequest,
+    authorization: str | None = Header(default=None),
+):
+    """Delete screenshots abandoned by aborted or timed-out requests.
+
+    Only files older than the requested age are removed, so a screenshot
+    still being used by an in-flight bid is never touched. The error workflow
+    calls this even when the failing node never received a screenshot path.
+    """
+    authenticate(authorization)
+    minutes = max(1, min(request.older_than_minutes, 1440))
+    deleted = _delete_stale_screenshots(minutes * 60)
+    return {"status": "cleaned", "sent": False, "deleted": deleted}
+
+
 @app.post("/resolve-tracking")
 async def resolve_tracking(
     request: InspectRequest,
@@ -2595,4 +2656,28 @@ async def inspect_job(request: InspectRequest, authorization: str | None = Heade
         request.title,
         request.description,
     )
+
+
+@app.middleware("http")
+async def screenshot_safety_net(request, call_next):
+    """Sweep abandoned screenshots after every request.
+
+    A browser can save a screenshot and then the request can die (server
+    error, or the caller gives up while the form is still being filled). In
+    that case n8n never receives the path and cannot clean it up. Remove any
+    screenshot created by a request that ends in a 5xx or raises, and sweep
+    already-abandoned files on the way in. ``/notify-screenshot`` is excluded
+    from the sweep because it is the legitimate collector of those files.
+    """
+    if request.url.path != "/notify-screenshot":
+        _delete_stale_screenshots()
+    before = _screenshot_names()
+    try:
+        response = await call_next(request)
+    except Exception:
+        _delete_new_screenshots(before)
+        raise
+    if response.status_code >= 500:
+        _delete_new_screenshots(before)
+    return response
 
