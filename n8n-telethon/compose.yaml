@@ -1,0 +1,13 @@
+
+services:
+  loki-telegram-listener:
+    build: .
+    container_name: loki-telegram-listener
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./sessions:/data
+      - ./:/app
+    init: true
+

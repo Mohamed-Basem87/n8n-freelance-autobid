@@ -1,0 +1,9 @@
+# Secrets and runtime state
+.env
+sessions/
+*.session
+*.session-journal
+
+# Python
+__pycache__/
+*.pyc
