@@ -211,7 +211,7 @@
           "parameters": [
             {
               "name": "platform",
-              "value": "={{ $('Parse Loki Notification').first().json.platform }}"
+              "value": "={{ $json.platform }}"
             },
             {
               "name": "url",
@@ -687,6 +687,19 @@
         },
         "options": {}
       }
+    },
+    {
+      "parameters": {
+        "jsCode": "const j = $json;\n\n// Resolved tracking links can land on a different platform than the one the\n// notification named, so re-detect the platform from whichever URL we have.\nconst candidates = [j.final_url, j.resolved_url, j.url].filter(\n  (v) => typeof v === 'string' && /^https:\\/\\//i.test(v)\n);\n\nconst domains = [\n  ['mostaql.com', 'mostaql'],\n  ['nafezly.com', 'nafezly'],\n  ['kafiil.com', 'kafiil'],\n];\n\nlet platform = j.platform;\nlet finalUrl = candidates[0] ?? j.url ?? null;\n\nfor (const candidate of candidates) {\n  const match = String(candidate).match(/^https:\\/\\/([^/?#]+)(?:[/?#]|$)/i);\n  const host = (match?.[1] ?? '').replace(/:\\d+$/, '').toLowerCase();\n  const hit = domains.find(\n    ([domain]) => host === domain || host.endsWith('.' + domain)\n  );\n  if (hit) {\n    platform = hit[1];\n    finalUrl = candidate;\n    break;\n  }\n}\n\nreturn {\n  json: {\n    ...j,\n    platform,\n    final_url: finalUrl,\n  },\n};\n"
+      },
+      "id": "b7d1f0a2-3c4e-4f6a-9a10-8e2f5c6d7b91",
+      "name": "Reclassify Platform",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        -384
+      ]
     }
   ],
   "connections": {
@@ -727,7 +740,7 @@
       "main": [
         [
           {
-            "node": "Inspect Job Page",
+            "node": "Reclassify Platform",
             "type": "main",
             "index": 0
           }
@@ -883,7 +896,7 @@
         ],
         [
           {
-            "node": "Inspect Job Page",
+            "node": "Reclassify Platform",
             "type": "main",
             "index": 0
           }
@@ -939,6 +952,17 @@
         [
           {
             "node": "Cleanup Disabled Screenshot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reclassify Platform": {
+      "main": [
+        [
+          {
+            "node": "Inspect Job Page",
             "type": "main",
             "index": 0
           }

@@ -2339,7 +2339,12 @@ def resolve_tracking_url(platform, url):
 
     current = url
     opener = build_opener(NoRedirectHandler())
-    allowed_hosts = {TRACKING_HOST} | config["hosts"]
+    # Allow tracking host and any known platform host so the caller can
+    # reclassify platform from the resolved (final) URL.
+    all_platform_hosts = set()
+    for cfg in PLATFORMS.values():
+        all_platform_hosts |= set(cfg["hosts"])
+    allowed_hosts = {TRACKING_HOST} | all_platform_hosts
 
     for _ in range(MAX_TRACKING_REDIRECTS + 1):
         parsed = urlparse(current)
@@ -2354,7 +2359,7 @@ def resolve_tracking_url(platform, url):
         ):
             raise HTTPException(status_code=400, detail="Redirect destination not allowed")
 
-        if host in config["hosts"]:
+        if host in all_platform_hosts:
             return current
 
         req = Request(
