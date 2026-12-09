@@ -287,7 +287,7 @@ Or from the CLI:
 n8n import:workflow --input=/path/to/workflow/freelance-autobid.json
 ```
 
-The workflow imports **inactive**. The file contains 25 nodes and no credentials.
+The workflow imports **inactive**. The file contains 26 nodes and no credentials.
 
 ### 5.2 Attach credentials
 
@@ -317,18 +317,20 @@ Webhook
      └─ Has Job URL?
          ├─ no  → Stop: No Job URL                    (ends silently)
          └─ yes → Requires Resolution?
-             ├─ yes → Classify URL → Resolve Tracking URL → Inspect Job Page
-             └─ no  → Inspect Job Page
-                        └─ Trim Job Context
-                            └─ AI Agent  (Groq Chat Model attached)
-                                └─ Parse Application Proposal
-                                    └─ Eligible?
-                                        ├─ no  → Stop: Not Eligible → Telegram: Skipped → Cleanup Skipped Screenshot
-                                        └─ yes → Submit Enabled?
-                                            ├─ no  → Stop: Submit Disabled → Telegram: Not Sent → Cleanup Disabled Screenshot
-                                            └─ yes → Prepare Offer
-                                                ├─ success → Telegram: Bid Result → Notify Bid Screenshot
-                                                └─ error   → Telegram: Error → Notify Error Screenshot
+             ├─ yes → Classify URL → Resolve Tracking URL → Reclassify Platform → Inspect Job Page
+             └─ no  → Reclassify Platform → Inspect Job Page
+                                     │
+                                     ▼
+                              Trim Job Context
+                              └─ AI Agent  (Groq Chat Model attached)
+                                  └─ Parse Application Proposal
+                                      └─ Eligible?
+                                          ├─ no  → Stop: Not Eligible → Telegram: Skipped → Cleanup Skipped Screenshot
+                                          └─ yes → Submit Enabled?
+                                              ├─ no  → Stop: Submit Disabled → Telegram: Not Sent → Cleanup Disabled Screenshot
+                                              └─ yes → Prepare Offer
+                                                  ├─ success → Telegram: Bid Result → Notify Bid Screenshot
+                                                  └─ error   → Telegram: Error → Notify Error Screenshot
 ```
 
 `Notify … Screenshot` sends the filled-proposal photo and deletes every screenshot for that run. `Cleanup … Screenshot` deletes leftovers with `"send": false` when nothing was bid.
@@ -363,7 +365,7 @@ While the workflow is inactive, only the test URL works: `/webhook-test/loki-job
 
 The main workflow sends a Telegram message for every outcome it can classify — bid landed, skipped, gate off, backend said no. It cannot send one when a node itself dies (backend HTTP 500, tracking URL unreachable, model call failed): the run aborts before any alert node.
 
-`workflow/failure-alerts.json` closes that gap. It is three nodes: **Error Trigger → Format Failure Alert → Telegram**.
+`workflow/failure-alerts.json` closes that gap. It is four nodes: **Error Trigger → Format Failure Alert → Telegram**, with **Error Trigger → Cleanup Stale Screenshots** running in parallel.
 
 1. Import it, attach your Telegram credential to `Telegram: Failure Alert`, and publish/activate it.
 2. Open the main workflow → **Settings → Error Workflow** → select *Freelance Auto-Bid - Failure Alerts*.
