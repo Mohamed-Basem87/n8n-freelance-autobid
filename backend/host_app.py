@@ -2312,7 +2312,10 @@ async def open_login(request: PlatformRequest, authorization: str | None = Heade
     }
 
 
-TRACKING_HOST = "url-shortne.tail3d0151.ts.net"
+TRACKING_HOST = (
+    os.environ.get("LOKI_TRACKING_HOST", "").strip()
+    or "url-shortne.tail3d0151.ts.net"
+)
 MAX_TRACKING_REDIRECTS = 8
 
 

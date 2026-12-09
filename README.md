@@ -168,6 +168,7 @@ The workflow reads these from `$env`, so they must exist in the **n8n process** 
 LOKI_API_KEY=<the key printed by install.sh>
 LOKI_BACKEND_URL=http://172.17.0.1:8000
 TELEGRAM_CHAT_ID=<your chat id>
+LOKI_TRACKING_HOST=url-shortne.tail3d0151.ts.net
 N8N_BLOCK_ENV_ACCESS_IN_NODE=false
 ```
 
@@ -214,6 +215,7 @@ Only after a dry run looks right — see [Armed and unarmed](#7-armed-and-unarme
 | `LOKI_SCREENSHOT_DIR` | no | `<data>/screenshots` | one PNG per attempt |
 | `LOKI_ATTACHMENTS_DIR` | no | `<data>/attachments` | the four portfolio images |
 | `LOKI_FIREFOX_BINARY` | no | `/usr/bin/firefox-esr` | Firefox binary path |
+| `LOKI_TRACKING_HOST` | no | `url-shortne.tail3d0151.ts.net` | tracking shortener host accepted by `/resolve-tracking` |
 
 Listening address and port are **not** environment variables — they are in the systemd `ExecStart`:
 
@@ -232,7 +234,8 @@ These names are fixed by the workflow's expressions, so do not rename them:
 | `LOKI_API_KEY` | **yes** | `9f3c…` | must equal `API_KEY` in `host-api.env` |
 | `LOKI_BACKEND_URL` | **yes** | `http://172.17.0.1:8000` | where n8n reaches the service |
 | `TELEGRAM_CHAT_ID` | **yes** | `123456789` | where alerts go |
-| `N8N_BLOCK_ENV_ACCESS_IN_NODE` | **yes** | `false` | n8n blocks `$env` in expressions unless this is `false` |
+| `LOKI_TRACKING_HOST` | no | `url-shortne.tail3d0151.ts.net` | tracking shortener host accepted by the workflow. Keep it equal to the backend value |
+| `N8N_BLOCK_ENV_ACCESS_IN_NODE` | **yes** | `false` | n8n blocks `$env` in expressions and Code nodes unless this is `false` |
 
 ### 4.3 Reaching the backend from n8n
 
